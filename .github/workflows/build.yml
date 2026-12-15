@@ -33,9 +33,11 @@ jobs:
           cd planner_project
           cp /tmp/my_main.dart lib/main.dart
           flutter build apk --release
+          # کپی فایل APK تولید شده به پوشه گیت‌هاب جاری
+          cp build/app/outputs/flutter-apk/app-release.apk $GITHUB_WORKSPACE/app-release.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-apk
-          path: ../planner_project/build/app/outputs/flutter-apk/app-release.apk
+          path: app-release.apk
