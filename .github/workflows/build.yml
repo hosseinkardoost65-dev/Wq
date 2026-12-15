@@ -1,28 +1,48 @@
-name: Build Release APK
-on: [push, workflow_dispatch]
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with: {channel: stable, cache: true}
-      - name: Ensure projects/deps (FIX for missing packages)
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Create Android Structure and Dependencies
         run: |
-          if [ -f pubspec.yaml ]; then
-            echo "Using repo pubspec.yaml"
-            # Guarantee deps even if an old pubspec lacks them:
-            grep -q shared_preferences pubspec.yaml || flutter pub add shared_preferences path_provider image_picker
-          else
-            echo "No pubspec - creating fresh project then adding deps BEFORE build"
-            flutter create planner_project --project-name planner_project
-            cp lib/main.dart /tmp/my_main.dart 2>/dev/null || true
-            cp -r planner_project/. .
-            cp /tmp/my_main.dart lib/main.dart
-            flutter pub add shared_preferences path_provider image_picker
+          mkdir /tmp/user_code
+          cp lib/main.dart /tmp/user_code/main.dart
+          flutter create --org com.planner.app --project-name planner_app /tmp/app_base
+          cp -r /tmp/app_base/android .
+          if [ ! -f pubspec.yaml ]; then
+            cp /tmp/app_base/pubspec.yaml .
           fi
-          cat pubspec.yaml
-      - run: flutter pub get
-      - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
-        with: {name: app-release, path: build/app/outputs/flutter-apk/app-release.apk}
+          mkdir -p lib
+          cp /tmp/user_code/main.dart lib/main.dart
+          flutter pub add shared_preferences path_provider image_picker
+          flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: build/app/outputs/flutter-apk/app-release.apk
