@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,21 +41,21 @@ class _DodecagonPlannerAppState extends State<DodecagonPlannerApp> {
         scaffoldBackgroundColor: const Color(0xFF0F172A),
         cardColor: const Color(0xFF1E293B),
       ),
-      home: MainNavigationScreen(onThemeToggle: toggleTheme, isDark: _themeMode == ThemeMode.dark),
+      home: MainNavigationScreen(
+        onThemeToggle: toggleTheme,
+        isDark: _themeMode == ThemeMode.dark,
+      ),
     );
   }
 }
 
-// مدل داده هر تسک/خانه
 class TaskSlot {
-  final int hourIndex; // 0..11
-  final int quarterIndex; // 0..3 (15-min)
+  final int hourIndex;
+  final int quarterIndex;
   final bool isPM;
   String title;
   int colorValue;
   bool isCompleted;
-  String? audioNote;
-  String? alarmTime;
 
   TaskSlot({
     required this.hourIndex,
@@ -65,8 +64,6 @@ class TaskSlot {
     this.title = '',
     this.colorValue = 0xFF3B82F6,
     this.isCompleted = false,
-    this.audioNote,
-    this.alarmTime,
   });
 
   Map<String, dynamic> toJson() => {
@@ -76,8 +73,6 @@ class TaskSlot {
     'title': title,
     'colorValue': colorValue,
     'isCompleted': isCompleted,
-    'audioNote': audioNote,
-    'alarmTime': alarmTime,
   };
 
   factory TaskSlot.fromJson(Map<String, dynamic> json) => TaskSlot(
@@ -87,8 +82,6 @@ class TaskSlot {
     title: json['title'] ?? '',
     colorValue: json['colorValue'] ?? 0xFF3B82F6,
     isCompleted: json['isCompleted'] ?? false,
-    audioNote: json['audioNote'],
-    alarmTime: json['alarmTime'],
   );
 }
 
@@ -104,52 +97,53 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
   DateTime _selectedDate = DateTime.now();
-
-  // داده‌های تمام روزها: تاریخ کلید است
   Map<String, Map<String, TaskSlot>> _allDaysData = {};
-  bool _isLoading = true;
+  double _polygonScale = 0.88;
 
-  // پالت رنگی غنی و گسترده (۱۶ رنگ متنوع و کاربردی)
+  // ۱۶ رنگ متنوع، زنده و تفکیک‌شده
   final List<Color> colorPalette = const [
-    Color(0xFFEF4444), // قرمز گرم
-    Color(0xFFF97316), // نارنجی
-    Color(0xFFF59E0B), // زرد کهربایی
-    Color(0xFFEAB308), // زرد خورشیدی
-    Color(0xFF84CC16), // سبز لیمویی
-    Color(0xFF10B981), // سبز زمردی
-    Color(0xFF06B6D4), // فیروزه‌ای
-    Color(0xFF0EA5E9), // آبی آسمانی
-    Color(0xFF3B82F6), // آبی ملوانی
-    Color(0xFF6366F1), // نیلی
-    Color(0xFF8B5CF6), // بنفش رویال
-    Color(0xFFA855F7), // ارغوانی
-    Color(0xFFEC4899), // صورتی متریال
-    Color(0xFFF43F5E), // سرخابی
-    Color(0xFF14B8A6), // یشمی کدر
-    Color(0xFF64748B), // خاکستری سربی
+    Color(0xFFEF4444),
+    Color(0xFFF97316),
+    Color(0xFFF59E0B),
+    Color(0xFFEAB308),
+    Color(0xFF84CC16),
+    Color(0xFF10B981),
+    Color(0xFF06B6D4),
+    Color(0xFF0EA5E9),
+    Color(0xFF3B82F6),
+    Color(0xFF6366F1),
+    Color(0xFF8B5CF6),
+    Color(0xFFA855F7),
+    Color(0xFFEC4899),
+    Color(0xFFF43F5E),
+    Color(0xFF14B8A6),
+    Color(0xFF64748B),
   ];
-
-  double _polygonScale = 0.88; // مقیاس پیش‌فرض کادر دوازده‌ضلعی
 
   @override
   void initState() {
     super.initState();
-    _loadFromStorage();
+    _loadFromLocalFile();
   }
 
-  String _getDateKey(DateTime date) => "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
+  String _getDateKey(DateTime date) =>
+      "${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}";
 
-  // بارگذاری داده‌های ذخیره شده
-  Future<void> _loadFromStorage() async {
-    final prefs = await SharedPreferences.getInstance();
-    final jsonStr = prefs.getString('saved_planner_days');
-    final savedScale = prefs.getDouble('polygon_scale');
-    if (savedScale != null) {
-      _polygonScale = savedScale;
+  // فایل محلی برنامه برای ذخیره بدون نیاز به هیچ پکیج اضافی
+  Future<File> _getLocalFile() async {
+    final dir = Directory('/data/user/0/com.planner.app.wq/files');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
     }
-    if (jsonStr != null) {
-      try {
-        final Map<String, dynamic> decoded = jsonDecode(jsonStr);
+    return File('${dir.path}/planner_data_store.json');
+  }
+
+  Future<void> _loadFromLocalFile() async {
+    try {
+      final file = await _getLocalFile();
+      if (await file.exists()) {
+        final content = await file.readAsString();
+        final Map<String, dynamic> decoded = jsonDecode(content);
         final Map<String, Map<String, TaskSlot>> loaded = {};
         decoded.forEach((dayKey, slotsMap) {
           loaded[dayKey] = {};
@@ -159,28 +153,46 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         });
         setState(() {
           _allDaysData = loaded;
-          _isLoading = false;
         });
-        return;
-      } catch (e) {
-        debugPrint('Error loading data: $e');
       }
-    }
-    setState(() => _isLoading = false);
+    } catch (_) {}
   }
 
-  // ذخیره خودکار داده‌ها
-  Future<void> _saveToStorage() async {
-    final prefs = await SharedPreferences.getInstance();
-    final Map<String, dynamic> rawMap = {};
-    _allDaysData.forEach((dayKey, slots) {
-      rawMap[dayKey] = {};
-      slots.forEach((sKey, sVal) {
-        rawMap[dayKey][sKey] = sVal.toJson();
+  Future<void> _saveToLocalFile() async {
+    try {
+      final file = await _getLocalFile();
+      final Map<String, dynamic> rawMap = {};
+      _allDaysData.forEach((dayKey, slots) {
+        rawMap[dayKey] = {};
+        slots.forEach((sKey, sVal) {
+          rawMap[dayKey][sKey] = sVal.toJson();
+        });
       });
-    });
-    await prefs.setString('saved_planner_days', jsonEncode(rawMap));
-    await prefs.setDouble('polygon_scale', _polygonScale);
+      await file.writeAsString(jsonEncode(rawMap));
+    } catch (_) {}
+  }
+
+  // بک‌آپ اختصاصی در پوشه planner در حافظه داخلی گوشی
+  Future<String> _exportBackupToPlannerFolder() async {
+    await _saveToLocalFile();
+    try {
+      final plannerDir = Directory('/storage/emulated/0/planner');
+      if (!await plannerDir.exists()) {
+        await plannerDir.create(recursive: true);
+      }
+      final dateStamp = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+      final file = File('${plannerDir.path}/backup_$dateStamp.json');
+      
+      final Map<String, dynamic> rawMap = {};
+      _allDaysData.forEach((dKey, slots) {
+        rawMap[dKey] = {};
+        slots.forEach((sKey, sVal) => rawMap[dKey][sKey] = sVal.toJson());
+      });
+      await file.writeAsString(jsonEncode(rawMap));
+      return "بک‌آپ در مسیر زیر با موفقیت ذخیره شد:\n${file.path}";
+    } catch (e) {
+      return "اطلاعات در حافظه داخلی ذخیره است اما دسترسی مستقیم به فولدر عمومی مجاز نبود.";
+    }
   }
 
   Map<String, TaskSlot> _getCurrentDaySlots() {
@@ -193,40 +205,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   void _onSlotUpdate() {
     setState(() {});
-    _saveToStorage();
-  }
-
-  // پشتیبان‌گیری در پوشه planner در حافظه گوشی
-  Future<String> _exportBackupToPlannerFolder() async {
-    await _saveToStorage();
-    try {
-      final plannerDir = Directory('/storage/emulated/0/planner');
-      if (!await plannerDir.exists()) {
-        await plannerDir.create(recursive: true);
-      }
-      final dateStamp = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
-      final file = File('${plannerDir.path}/backup_planner_$dateStamp.json');
-      
-      final Map<String, dynamic> rawMap = {};
-      _allDaysData.forEach((dKey, slots) {
-        rawMap[dKey] = {};
-        slots.forEach((sKey, sVal) => rawMap[dKey][sKey] = sVal.toJson());
-      });
-      await file.writeAsString(jsonEncode(rawMap));
-      return file.path;
-    } catch (e) {
-      // حالت جایگزین در صورت محدودیت مجوز سیستمی
-      final prefs = await SharedPreferences.getInstance();
-      return "Saved in App Sandbox Storage: ${prefs.getString('saved_planner_days')?.length ?? 0} bytes";
-    }
+    _saveToLocalFile();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
     final currentSlots = _getCurrentDaySlots();
 
     final screens = [
@@ -237,7 +220,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         polygonScale: _polygonScale,
         onScaleChanged: (val) {
           setState(() => _polygonScale = val);
-          _saveToStorage();
         },
         onDateChange: (newDate) => setState(() => _selectedDate = newDate),
         onUpdated: _onSlotUpdate,
@@ -249,7 +231,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         polygonScale: _polygonScale,
         onScaleChanged: (val) {
           setState(() => _polygonScale = val);
-          _saveToStorage();
         },
         onBackup: _exportBackupToPlannerFolder,
       ),
@@ -270,7 +251,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 }
 
-// صفحه اصلی برنامه‌ریز با پایش زنده و کادر قابل تنظیم
 class PlannerScreen extends StatefulWidget {
   final DateTime date;
   final Map<String, TaskSlot> slots;
@@ -297,7 +277,7 @@ class PlannerScreen extends StatefulWidget {
 
 class _PlannerScreenState extends State<PlannerScreen> {
   bool _isPM = false;
-  final Set<String> _selectedSlots = {}; // برای مالتی‌سلکت
+  final Set<String> _selectedSlots = {};
 
   String _slotKey(int h, int q, bool pm) => "${pm ? 'PM' : 'AM'}_${h}_$q";
 
@@ -306,7 +286,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
     return SafeArea(
       child: Column(
         children: [
-          // نوار تاریخ و انتخاب روز
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
             child: Row(
@@ -339,8 +318,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
               ],
             ),
           ),
-
-          // انتخابگر AM / PM
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -357,10 +334,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
               ),
             ],
           ),
-
-          // کنترل تنظیم اندازه کادر دوازده‌ضلعی
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 4.0),
+            padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 2.0),
             child: Row(
               children: [
                 const Icon(Icons.zoom_out, size: 18),
@@ -378,8 +353,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
               ],
             ),
           ),
-
-          // کادر دوازده‌ضلعی تعاملی
           Expanded(
             flex: 5,
             child: Center(
@@ -399,8 +372,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
               ),
             ),
           ),
-
-          // دکمه‌های تخصیص گروهی در صورت انتخاب چندتایی
           if (_selectedSlots.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -420,8 +391,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
                 ],
               ),
             ),
-
-          // چک‌لیست زیر دوازده‌ضلعی
           Expanded(
             flex: 3,
             child: _buildTasksList(),
@@ -435,8 +404,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
     final RenderBox renderBox = context.findRenderObject() as RenderBox;
     final center = Offset(renderBox.size.width / 2, renderBox.size.height / 2);
     final tapPos = details.localPosition;
-    final dx = tapPos.dx - center.width;
-    final dy = tapPos.dy - center.height;
+    final dx = tapPos.dx - center.dx;
+    final dy = tapPos.dy - center.dy;
     final distance = sqrt(dx * dx + dy * dy);
 
     final baseRadius = (min(renderBox.size.width, renderBox.size.height) / 2) * widget.polygonScale;
@@ -472,10 +441,15 @@ class _PlannerScreenState extends State<PlannerScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('تخصیص به ${_selectedSlots.length} خانهٔ انتخاب شده', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-              TextField(controller: titleController, decoration: const InputDecoration(labelText: 'عنوان تسک (اختیاری)')),
+              Text('تخصیص به ${_selectedSlots.length} خانهٔ انتخاب شده',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              TextField(
+                controller: titleController,
+                decoration: const InputDecoration(labelText: 'عنوان تسک (اختیاری)'),
+              ),
               const SizedBox(height: 12),
               const Align(alignment: Alignment.centerRight, child: Text('انتخاب رنگ:')),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
@@ -550,7 +524,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
   }
 }
 
-// نقاش اختصاصی دوازده‌ضلعی با رأس‌های زاویه‌دار تخت بدون بیرون‌زدگی
 class DodecagonPainter extends CustomPainter {
   final Map<String, TaskSlot> slots;
   final bool isPM;
@@ -574,7 +547,6 @@ class DodecagonPainter extends CustomPainter {
     final maxRadius = (min(size.width, size.height) / 2) * scale;
     final ringWidth = maxRadius / 5.2;
 
-    // ۱. رنگ‌آمیزی خانه‌ها با اضلاع چندضلعی متناسب (Polygon Sectors)
     for (int h = 0; h < 12; h++) {
       for (int q = 0; q < 4; q++) {
         final key = "${isPM ? 'PM' : 'AM'}_${h}_$q";
@@ -610,7 +582,6 @@ class DodecagonPainter extends CustomPainter {
       }
     }
 
-    // ۲. رسم حلقه‌ها و اضلاع بیرونی دوازده‌ضلعی
     final linePaint = Paint()
       ..color = Colors.white.withOpacity(0.25)
       ..style = PaintingStyle.stroke
@@ -622,14 +593,16 @@ class DodecagonPainter extends CustomPainter {
       for (int i = 0; i < 12; i++) {
         final a = (i * 30 - 90 - 15) * pi / 180;
         final p = Offset(center.dx + r * cos(a), center.dy + r * sin(a));
-        if (i == 0) polyPath.moveTo(p.dx, p.dy);
-        else polyPath.lineTo(p.dx, p.dy);
+        if (i == 0) {
+          polyPath.moveTo(p.dx, p.dy);
+        } else {
+          polyPath.lineTo(p.dx, p.dy);
+        }
       }
       polyPath.close();
       canvas.drawPath(polyPath, linePaint);
     }
 
-    // ۳. رسم خطوط شعاعی تقسیم‌بندی ساعت‌ها
     for (int i = 0; i < 12; i++) {
       final a = (i * 30 - 90 - 15) * pi / 180;
       canvas.drawLine(
@@ -639,7 +612,6 @@ class DodecagonPainter extends CustomPainter {
       );
     }
 
-    // ۴. رسم اعداد رومی در رأس‌ها با رنگ واضح
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
     for (int i = 0; i < 12; i++) {
       final a = (i * 30 - 60) * pi / 180;
@@ -659,7 +631,6 @@ class DodecagonPainter extends CustomPainter {
   bool shouldRepaint(covariant DodecagonPainter oldDelegate) => true;
 }
 
-// صفحه آمار و آنالیز
 class AnalysisScreen extends StatelessWidget {
   final Map<String, Map<String, TaskSlot>> allData;
   const AnalysisScreen({super.key, required this.allData});
@@ -668,14 +639,11 @@ class AnalysisScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     int total = 0;
     int completed = 0;
-    final Map<String, int> colorCounts = {};
 
     allData.forEach((_, slots) {
       slots.forEach((_, slot) {
         total++;
         if (slot.isCompleted) completed++;
-        final hex = slot.colorValue.toRadixString(16);
-        colorCounts[hex] = (colorCounts[hex] ?? 0) + 1;
       });
     });
 
@@ -715,7 +683,6 @@ class AnalysisScreen extends StatelessWidget {
   }
 }
 
-// صفحه تنظیمات با پشتیبان‌گیری در پوشه planner
 class SettingsScreen extends StatelessWidget {
   final bool isDark;
   final Function(bool) onThemeToggle;
@@ -764,7 +731,7 @@ class SettingsScreen extends StatelessWidget {
               final res = await onBackup();
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('فایل ذخیره شد:\n$res')),
+                  SnackBar(content: Text(res)),
                 );
               }
             },
