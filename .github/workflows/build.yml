@@ -24,36 +24,24 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Setup Project Structure & Disable Lint Crashes
+      - name: Create Clean Flutter App and Build
         run: |
-          mkdir -p /tmp/backup_lib
-          cp lib/main.dart /tmp/backup_lib/main.dart
-          flutter create --org com.planner.app --project-name planner_app base_app
-          cp -r base_app/android .
-          cp base_app/pubspec.yaml .
-          rm -rf base_app
-          mkdir -p lib
-          cp /tmp/backup_lib/main.dart lib/main.dart
+          # 1. ساخت یک پروژه کاملاً استاندارد و جدید فلاتر
+          flutter create --org com.planner.app --project-name planner_app my_app
+          
+          # 2. قرار دادن کد main.dart شما در پروژه جدید
+          cp lib/main.dart my_app/lib/main.dart
+          
+          # 3. ورود به پروژه و افزودن پکیج‌ها
+          cd my_app
           flutter pub add shared_preferences path_provider image_picker
           flutter pub get
-
-          # جلوگیری قطعی از خطای Lint روی کتابخانه‌ها
-          mkdir -p android/app
-          cat << 'EOF' >> android/app/build.gradle
-          android {
-              lintOptions {
-                  checkReleaseBuilds false
-                  abortOnError false
-              }
-          }
-          EOF
-
-      - name: Build APK
-        run: |
+          
+          # 4. بیلد بدون توقف روی تست‌های غیرضروری Lint
           flutter build apk --release --no-tree-shake-icons
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-release
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: my_app/build/app/outputs/flutter-apk/app-release.apk
