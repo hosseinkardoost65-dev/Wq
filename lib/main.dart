@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -12,33 +14,154 @@ class DodecagonPlannerApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'برنامه‌ریزی روزانه',
+      title: 'برنامه‌ریزی روزانه دوازده‌ضلعی',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         scaffoldBackgroundColor: const Color(0xFFF4F6F9),
         useMaterial3: true,
       ),
-      home: const PlannerScreen(),
+      home: const MainNavigationScreen(),
     );
   }
+}
+
+/// تبدیل تاریخ میلادی به هجری شمسی (جلالی) بدون نیاز به پکیج
+class JalaliDate {
+  final int year;
+  final int month;
+  final int day;
+
+  JalaliDate(this.year, this.month, this.day);
+
+  static const List<String> monthNames = [
+    'فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور',
+    'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'
+  ];
+
+  static const List<String> weekDays = [
+    'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنج‌شنبه', 'جمعه', 'شنبه', 'یکشنبه'
+  ];
+
+  static JalaliDate fromDateTime(DateTime date) {
+    int gYear = date.year;
+    int gMonth = date.month;
+    int gDay = date.day;
+
+    List<int> gDaysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if ((gYear % 4 == 0 && gYear % 100 != 0) || (gYear % 400 == 0)) {
+      gDaysInMonth[1] = 29;
+    }
+
+    int gy = gYear - 1600;
+    int gm = gMonth - 1;
+    int gd = gDay - 1;
+
+    int gDayNo = 365 * gy + ((gy + 3) ~/ 4) - ((gy + 99) ~/ 100) + ((gy + 399) ~/ 400);
+    for (int i = 0; i < gm; ++i) {
+      gDayNo += gDaysInMonth[i];
+    }
+    gDayNo += gd;
+
+    int jDayNo = gDayNo - 79;
+    int jNp = jDayNo ~/ 12053;
+    jDayNo %= 12053;
+
+    int jy = 979 + 33 * jNp + 4 * (jDayNo ~/ 1461);
+    jDayNo %= 1461;
+
+    if (jDayNo >= 366) {
+      jy += ((jDayNo - 1) ~/ 365);
+      jDayNo = (jDayNo - 1) % 365;
+    }
+
+    int jm;
+    int jd;
+    if (jDayNo < 186) {
+      jm = 1 + (jDayNo ~/ 31);
+      jd = 1 + (jDayNo % 31);
+    } else {
+      jm = 7 + ((jDayNo - 186) ~/ 30);
+      jd = 1 + ((jDayNo - 186) % 30);
+    }
+
+    return JalaliDate(jy, jm, jd);
+  }
+
+  String get formatted => '$day ${monthNames[month - 1]} $year';
+  String get keyFormat => '$year-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
 }
 
 class CellData {
   Color color;
   String note;
   bool isDone;
+
   CellData({required this.color, required this.note, this.isDone = false});
+
+  Map<String, dynamic> toJson() => {
+    'color': color.value,
+    'note': note,
+    'isDone': isDone,
+  };
+
+  factory CellData.fromJson(Map<String, dynamic> json) => CellData(
+    color: Color(json['color'] as int),
+    note: json['note'] as String,
+    isDone: json['isDone'] as bool? ?? false,
+  );
+}
+
+/// مدیریت تب‌های پایین برنامه (برنامه روزانه و آنالیز آمار)
+class MainNavigationScreen extends StatefulWidget {
+  const MainNavigationScreen({super.key});
+
+  @override
+  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
+}
+
+class _MainNavigationScreenState extends State<MainNavigationScreen> {
+  int _currentTab = 0;
+  // پایگاه ذخیره روزانه سوابق: تاریخ (کلید) => لیست خانه‌ها
+  final Map<String, Map<int, CellData>> _dailyStorage = {};
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: _currentTab == 0
+          ? PlannerScreen(dailyStorage: _dailyStorage)
+          : AnalyticsScreen(dailyStorage: _dailyStorage),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentTab,
+        onDestinationSelected: (idx) => setState(() => _currentTab = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.calendar_today_outlined),
+            selectedIcon: Icon(Icons.calendar_today),
+            label: 'برنامه روزانه',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.pie_chart_outline),
+            selectedIcon: Icon(Icons.pie_chart),
+            label: 'آنالیز و آمار',
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class PlannerScreen extends StatefulWidget {
-  const PlannerScreen({super.key});
+  final Map<String, Map<int, CellData>> dailyStorage;
+  const PlannerScreen({super.key, required this.dailyStorage});
 
   @override
   State<PlannerScreen> createState() => _PlannerScreenState();
 }
 
 class _PlannerScreenState extends State<PlannerScreen> {
-  final Map<int, CellData> _cells = {};
+  DateTime _selectedDate = DateTime.now();
+  late Timer _clockTimer;
+  DateTime _now = DateTime.now();
 
   final List<Color> _palette = const [
     Color(0xFFE53935), Color(0xFFFB8C00), Color(0xFFFDD835),
@@ -50,9 +173,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
   final Set<int> _selectedCellKeys = {};
   final TextEditingController _noteController = TextEditingController();
   Color _selectedColor = const Color(0xFF1E88E5);
-
-  late Timer _clockTimer;
-  DateTime _now = DateTime.now();
 
   @override
   void initState() {
@@ -73,12 +193,46 @@ class _PlannerScreenState extends State<PlannerScreen> {
     super.dispose();
   }
 
+  String get _currentDateKey => JalaliDate.fromDateTime(_selectedDate).keyFormat;
+
+  Map<int, CellData> get _currentDayCells {
+    return widget.dailyStorage.putIfAbsent(_currentDateKey, () => {});
+  }
+
+  bool get _isToday {
+    return _selectedDate.year == _now.year &&
+        _selectedDate.month == _now.month &&
+        _selectedDate.day == _now.day;
+  }
+
+  bool get _isPastDay {
+    DateTime today = DateTime(_now.year, _now.month, _now.day);
+    DateTime current = DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day);
+    return current.isBefore(today);
+  }
+
   int get _currentCellIndex {
     int hour24 = _now.hour;
     int base = hour24 >= 12 ? 48 : 0;
     int hour12 = hour24 % 12;
     int ring = _now.minute ~/ 15;
     return base + (hour12 * 4 + ring);
+  }
+
+  void _changeDay(int deltaDays) {
+    setState(() {
+      _selectedDate = _selectedDate.add(Duration(days: deltaDays));
+      _selectedCellKeys.clear();
+      _noteController.clear();
+    });
+  }
+
+  void _goToToday() {
+    setState(() {
+      _selectedDate = DateTime.now();
+      _selectedCellKeys.clear();
+      _noteController.clear();
+    });
   }
 
   void _toggleCellSelection(int key) {
@@ -91,9 +245,9 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
       if (_selectedCellKeys.length == 1) {
         int firstKey = _selectedCellKeys.first;
-        if (_cells.containsKey(firstKey)) {
-          _noteController.text = _cells[firstKey]!.note;
-          _selectedColor = _cells[firstKey]!.color;
+        if (_currentDayCells.containsKey(firstKey)) {
+          _noteController.text = _currentDayCells[firstKey]!.note;
+          _selectedColor = _currentDayCells[firstKey]!.color;
         } else {
           _noteController.text = '';
           _selectedColor = _palette[5];
@@ -105,16 +259,14 @@ class _PlannerScreenState extends State<PlannerScreen> {
   void _saveSelectedCells() {
     if (_selectedCellKeys.isEmpty) return;
     String text = _noteController.text.trim();
-    if (text.isEmpty) {
-      text = 'بدون عنوان';
-    }
+    if (text.isEmpty) text = 'بدون عنوان';
 
     setState(() {
       for (int key in _selectedCellKeys) {
-        _cells[key] = CellData(
+        _currentDayCells[key] = CellData(
           color: _selectedColor,
           note: text,
-          isDone: _cells[key]?.isDone ?? false,
+          isDone: _currentDayCells[key]?.isDone ?? false,
         );
       }
       _selectedCellKeys.clear();
@@ -126,7 +278,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
   void _deleteSelectedCells() {
     setState(() {
       for (int key in _selectedCellKeys) {
-        _cells.remove(key);
+        _currentDayCells.remove(key);
       }
       _selectedCellKeys.clear();
       _noteController.clear();
@@ -172,27 +324,81 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    JalaliDate jalali = JalaliDate.fromDateTime(_selectedDate);
+    String weekDayName = JalaliDate.weekDays[_selectedDate.weekday - 1];
+
     Map<String, List<MapEntry<int, CellData>>> groupedTasks = {};
-    for (var entry in _cells.entries) {
+    for (var entry in _currentDayCells.entries) {
       String groupKey = '${entry.value.note}_${entry.value.color.value}';
       groupedTasks.putIfAbsent(groupKey, () => []).add(entry);
     }
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          'ساعت: ${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}:${_now.second.toString().padLeft(2, '0')}',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-        ),
-        centerTitle: true,
         backgroundColor: Colors.white,
         elevation: 0.5,
+        title: Text(
+          'ساعت زنده: ${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}:${_now.second.toString().padLeft(2, '0')}',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        centerTitle: true,
+        actions: [
+          if (!_isToday)
+            IconButton(
+              icon: const Icon(Icons.today, color: Colors.blueAccent),
+              tooltip: 'بازگشت به امروز',
+              onPressed: _goToToday,
+            )
+        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(
           child: Column(
             children: [
-              const SizedBox(height: 6),
+              // نوار ورق زدن تاریخ شمسی
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 3, offset: Offset(0, 1))],
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                      tooltip: 'روز قبل',
+                      onPressed: () => _changeDay(-1),
+                    ),
+                    Column(
+                      children: [
+                        Text(
+                          '$weekDayName، ${jalali.formatted}',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            color: _isToday ? Colors.blue.shade800 : Colors.black87,
+                          ),
+                        ),
+                        if (_isToday)
+                          const Text(
+                            'امروز',
+                            style: TextStyle(fontSize: 10, color: Colors.green, fontWeight: FontWeight.w600),
+                          ),
+                      ],
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.arrow_forward_ios, size: 18),
+                      tooltip: 'روز بعد',
+                      onPressed: () => _changeDay(1),
+                    ),
+                  ],
+                ),
+              ),
+
+              // دو دوازده‌ضلعی صبح و عصر
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6.0),
                 child: Row(
@@ -201,7 +407,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       child: _buildClockCard(
                         title: 'صبح (AM)',
                         isPm: false,
-                        currentTime: _now,
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -209,7 +414,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       child: _buildClockCard(
                         title: 'عصر (PM)',
                         isPm: true,
-                        currentTime: _now,
                       ),
                     ),
                   ],
@@ -218,6 +422,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
               const SizedBox(height: 8),
 
+              // پنل انتخاب چندتایی
               if (_selectedCellKeys.isNotEmpty) ...[
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 10),
@@ -226,9 +431,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: Colors.blueAccent.withOpacity(0.5)),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))
-                    ],
+                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -306,18 +509,16 @@ class _PlannerScreenState extends State<PlannerScreen> {
                 ),
               ],
 
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
 
-              // چک‌لیست درختی کارهای روزانه
+              // چک‌لیست درختی کارهای روز انتخابی
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 10),
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(10),
-                  boxShadow: const [
-                    BoxShadow(color: Colors.black12, blurRadius: 3, offset: Offset(0, 1))
-                  ],
+                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 3, offset: Offset(0, 1))],
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -326,7 +527,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text('تعداد دسته‌ها: ${groupedTasks.length}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                        const Text('چک‌لیست درختی کارهای روزانه', textDirection: TextDirection.rtl, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                        Text('کارهای ${jalali.day} ${JalaliDate.monthNames[jalali.month - 1]}', textDirection: TextDirection.rtl, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                       ],
                     ),
                     const Divider(height: 14),
@@ -334,7 +535,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       const Padding(
                         padding: EdgeInsets.all(14.0),
                         child: Text(
-                          'خانه‌های مورد نظر از ساعت را لمس کنید تا تسک مشترک ایجاد شود.',
+                          'برای این تاریخ هنوز برنامه‌ای ثبت نشده است.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey, fontSize: 12),
                         ),
@@ -396,7 +597,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      const Text('بازه(های) زمانی این تسک:', textDirection: TextDirection.rtl, style: TextStyle(fontSize: 10, color: Colors.grey)),
+                                      const Text('بازه(های) زمانی:', textDirection: TextDirection.rtl, style: TextStyle(fontSize: 10, color: Colors.grey)),
                                       const SizedBox(height: 2),
                                       ...mergedRanges.map((r) => Text('• $r', textDirection: TextDirection.rtl, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
                                       const SizedBox(height: 6),
@@ -406,12 +607,12 @@ class _PlannerScreenState extends State<PlannerScreen> {
                                           onPressed: () {
                                             setState(() {
                                               for (var k in keys) {
-                                                _cells.remove(k);
+                                                _currentDayCells.remove(k);
                                               }
                                             });
                                           },
                                           icon: const Icon(Icons.delete, size: 14, color: Colors.red),
-                                          label: const Text('حذف کل این گروه', style: TextStyle(color: Colors.red, fontSize: 10)),
+                                          label: const Text('حذف این گروه', style: TextStyle(color: Colors.red, fontSize: 10)),
                                         ),
                                       )
                                     ],
@@ -425,7 +626,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
             ],
           ),
         ),
@@ -433,16 +634,14 @@ class _PlannerScreenState extends State<PlannerScreen> {
     );
   }
 
-  Widget _buildClockCard({required String title, required bool isPm, required DateTime currentTime}) {
+  Widget _buildClockCard({required String title, required bool isPm}) {
     int baseKey = isPm ? 48 : 0;
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(10),
-        boxShadow: const [
-          BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1))
-        ],
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1))],
       ),
       child: Column(
         children: [
@@ -464,7 +663,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   Offset center = Offset(size / 2, size / 2);
                   Offset d = local - center;
                   double r = d.distance;
-                  double maxR = (size / 2) * 0.58; // شعاع کوچک‌تر شده
+                  double maxR = (size / 2) * 0.58;
                   if (r > maxR) return;
 
                   double angle = math.atan2(d.dy, d.dx);
@@ -483,11 +682,13 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   height: size,
                   child: CustomPaint(
                     painter: MiniDodecagonPainter(
-                      cells: _cells,
+                      cells: _currentDayCells,
                       baseKey: baseKey,
-                      currentTime: currentTime,
+                      currentTime: _now,
                       selectedKeys: _selectedCellKeys,
                       currentCellIndex: _currentCellIndex,
+                      isToday: _isToday,
+                      isPastDay: _isPastDay,
                     ),
                   ),
                 ),
@@ -506,6 +707,8 @@ class MiniDodecagonPainter extends CustomPainter {
   final DateTime currentTime;
   final Set<int> selectedKeys;
   final int currentCellIndex;
+  final bool isToday;
+  final bool isPastDay;
 
   MiniDodecagonPainter({
     required this.cells,
@@ -513,6 +716,8 @@ class MiniDodecagonPainter extends CustomPainter {
     required this.currentTime,
     required this.selectedKeys,
     required this.currentCellIndex,
+    required this.isToday,
+    required this.isPastDay,
   });
 
   final List<String> romanNumerals = const [
@@ -530,7 +735,6 @@ class MiniDodecagonPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    // اندازه کوچک‌تر (0.58) برای نمایش بازتر و شکیل‌تر اعداد
     final maxR = (math.min(size.width, size.height) / 2) * 0.58;
     final ringStep = maxR / 4;
 
@@ -543,16 +747,15 @@ class MiniDodecagonPainter extends CustomPainter {
       ..color = Colors.black.withOpacity(0.08)
       ..strokeWidth = 1.0;
 
-    // محاسبه پیشرفت تدریجی در پارتیشن ۱۵ دقیقه‌ایِ جاری بر حسب ثانیه
     bool isCurrentAm = currentTime.hour < 12;
     bool isClockAm = (baseKey == 0);
     double partitionProgress = 0.0;
-    if (isCurrentAm == isClockAm) {
+    if (isToday && (isCurrentAm == isClockAm)) {
       int secondInQuarter = (currentTime.minute % 15) * 60 + currentTime.second;
-      partitionProgress = secondInQuarter / 900.0; // نسبت ۰ تا ۱ از ۱۵ دقیقه
+      partitionProgress = secondInQuarter / 900.0;
     }
 
-    // 1. رسم و های‌لایت سلول‌ها
+    // 1. رسم و رنگ‌آمیزی سلول‌ها
     for (int hour = 0; hour < 12; hour++) {
       for (int ring = 0; ring < 4; ring++) {
         int key = baseKey + (hour * 4 + ring);
@@ -575,7 +778,6 @@ class MiniDodecagonPainter extends CustomPainter {
           path.close();
         }
 
-        // رنگ تسک کاربر
         if (cells.containsKey(key)) {
           canvas.drawPath(
             path,
@@ -585,8 +787,8 @@ class MiniDodecagonPainter extends CustomPainter {
           );
         }
 
-        // های‌لایت تدریجی پارتیشن حاضر با گذشت هر ثانیه
-        if (key == currentCellIndex && (isCurrentAm == isClockAm)) {
+        // های‌لایت تدریجی زمان فعلی (فقط در تاریخ امروز)
+        if (isToday && key == currentCellIndex && (isCurrentAm == isClockAm)) {
           double aCurrent = aStart + (aEnd - aStart) * partitionProgress;
           Path progressPath = Path();
           if (rInner == 0) {
@@ -620,7 +822,6 @@ class MiniDodecagonPainter extends CustomPainter {
               ..style = PaintingStyle.fill,
           );
 
-          // کادر قرمز دور کل پارتیشن فعلی
           canvas.drawPath(
             path,
             Paint()
@@ -630,8 +831,9 @@ class MiniDodecagonPainter extends CustomPainter {
           );
         }
 
-        // هاشور کم‌رنگ برای زمان‌های گذشته
-        if (key < currentCellIndex) {
+        // هاشور کم‌رنگ برای زمان‌های گذشته (امروز یا روزهای قبل)
+        bool isPastTime = isPastDay || (isToday && key < currentCellIndex);
+        if (isPastTime) {
           canvas.save();
           canvas.clipPath(path);
           Rect bounds = path.getBounds();
@@ -641,7 +843,6 @@ class MiniDodecagonPainter extends CustomPainter {
           canvas.restore();
         }
 
-        // های‌لایت زرد برای حالت انتخاب چندتایی
         if (selectedKeys.contains(key)) {
           canvas.drawPath(
             path,
@@ -660,7 +861,7 @@ class MiniDodecagonPainter extends CustomPainter {
       }
     }
 
-    // 2. حلقه‌های متحدالمرکز دوازده‌ضلعی
+    // 2. حلقه‌های متحدالمرکز
     for (int ring = 1; ring <= 4; ring++) {
       double r = ring * ringStep;
       Path poly = Path();
@@ -686,7 +887,7 @@ class MiniDodecagonPainter extends CustomPainter {
       canvas.drawLine(center, Offset(x, y), linePaint);
     }
 
-    // 4. رسم اعداد روی رأس‌های دوازده‌ضلعی
+    // 4. اعداد روی رأس‌های دوازده‌ضلعی
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
     final double vertexTextRadius = maxR + 10.0;
 
@@ -718,4 +919,166 @@ class MiniDodecagonPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant MiniDodecagonPainter oldDelegate) => true;
+}
+
+/// صفحه آنالیز و آمار عملکرد (نمودار دایره‌ای دسته‌بندی کارها)
+class AnalyticsScreen extends StatelessWidget {
+  final Map<String, Map<int, CellData>> dailyStorage;
+  const AnalyticsScreen({super.key, required this.dailyStorage});
+
+  @override
+  Widget build(BuildContext context) {
+    // جمع‌آوری کل زمان فعالیت‌ها در همه روزها
+    Map<String, int> taskMinutes = {};
+    Map<String, Color> taskColors = {};
+    int totalMinutes = 0;
+
+    for (var dayMap in dailyStorage.values) {
+      for (var cell in dayMap.values) {
+        taskMinutes[cell.note] = (taskMinutes[cell.note] ?? 0) + 15;
+        taskColors[cell.note] = cell.color;
+        totalMinutes += 15;
+      }
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('آنالیز و آمار عملکرد', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        centerTitle: true,
+        backgroundColor: Colors.white,
+        elevation: 0.5,
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))],
+                ),
+                child: Column(
+                  children: [
+                    const Text('نمودار سهم فعالیت‌ها (Pie Chart)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 16),
+                    if (totalMinutes == 0)
+                      const Padding(
+                        padding: EdgeInsets.all(24.0),
+                        child: Text('هنوز اطلاعاتی برای آنالیز ثبت نشده است.', style: TextStyle(color: Colors.grey)),
+                      )
+                    else ...[
+                      SizedBox(
+                        width: 170,
+                        height: 170,
+                        child: CustomPaint(
+                          painter: PieChartPainter(taskMinutes: taskMinutes, taskColors: taskColors, total: totalMinutes),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text('مجموع ساعات ثبت‌شده: ${(totalMinutes / 60).toStringAsFixed(1)} ساعت', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    ]
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (taskMinutes.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1))],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text('جزئیات زمان اختصاص‌یافته:', textDirection: TextDirection.rtl, style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                      const Divider(),
+                      ...taskMinutes.entries.map((e) {
+                        double percent = (e.value / totalMinutes) * 100;
+                        Color c = taskColors[e.key] ?? Colors.blue;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text('${percent.toStringAsFixed(1)}٪  (${e.value} دقیقه)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              Row(
+                                children: [
+                                  Text(e.key, style: const TextStyle(fontSize: 12)),
+                                  const SizedBox(width: 6),
+                                  Container(width: 10, height: 10, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class PieChartPainter extends CustomPainter {
+  final Map<String, int> taskMinutes;
+  final Map<String, Color> taskColors;
+  final int total;
+
+  PieChartPainter({required this.taskMinutes, required this.taskColors, required this.total});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (total == 0) return;
+    Offset center = Offset(size.width / 2, size.height / 2);
+    double radius = size.width / 2;
+    double startAngle = -math.pi / 2;
+
+    for (var entry in taskMinutes.entries) {
+      double sweepAngle = (entry.value / total) * 2 * math.pi;
+      Color color = taskColors[entry.key] ?? Colors.blue;
+
+      final paint = Paint()
+        ..color = color
+        ..style = PaintingStyle.fill;
+
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        startAngle,
+        sweepAngle,
+        true,
+        paint,
+      );
+
+      // خط جداکننده سفید
+      final strokePaint = Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        startAngle,
+        sweepAngle,
+        true,
+        strokePaint,
+      );
+
+      startAngle += sweepAngle;
+    }
+
+    // سوراخ داخلی دونات (شیک‌تر کردن نمودار)
+    canvas.drawCircle(center, radius * 0.45, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
