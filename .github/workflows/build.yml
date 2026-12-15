@@ -15,7 +15,7 @@ jobs:
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: 'temurin'
           java-version: '17'
 
       - name: Set up Flutter
@@ -24,22 +24,22 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Create Android Structure and Dependencies
+      - name: Setup Project Structure
         run: |
-          mkdir /tmp/user_code
-          cp lib/main.dart /tmp/user_code/main.dart
-          flutter create --org com.planner.app --project-name planner_app /tmp/app_base
-          cp -r /tmp/app_base/android .
-          if [ ! -f pubspec.yaml ]; then
-            cp /tmp/app_base/pubspec.yaml .
-          fi
+          mkdir -p /tmp/backup_lib
+          cp lib/main.dart /tmp/backup_lib/main.dart
+          flutter create --org com.planner.app --project-name planner_app base_app
+          cp -r base_app/android .
+          cp base_app/pubspec.yaml .
+          rm -rf base_app
           mkdir -p lib
-          cp /tmp/user_code/main.dart lib/main.dart
+          cp /tmp/backup_lib/main.dart lib/main.dart
           flutter pub add shared_preferences path_provider image_picker
           flutter pub get
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Build APK without NDK download
+        run: |
+          flutter build apk --release --no-tree-shake-icons
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
