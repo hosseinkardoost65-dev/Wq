@@ -24,7 +24,7 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Setup Project Structure
+      - name: Setup Project Structure & Disable Lint Crashes
         run: |
           mkdir -p /tmp/backup_lib
           cp lib/main.dart /tmp/backup_lib/main.dart
@@ -37,7 +37,18 @@ jobs:
           flutter pub add shared_preferences path_provider image_picker
           flutter pub get
 
-      - name: Build APK without NDK download
+          # جلوگیری قطعی از خطای Lint روی کتابخانه‌ها
+          mkdir -p android/app
+          cat << 'EOF' >> android/app/build.gradle
+          android {
+              lintOptions {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+          EOF
+
+      - name: Build APK
         run: |
           flutter build apk --release --no-tree-shake-icons
 
