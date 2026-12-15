@@ -26,13 +26,9 @@ jobs:
 
       - name: Setup Full Project Structure
         run: |
-          flutter create app_temp --org com.planner.clock
-          cp -r app_temp/* .
-          cp -r app_temp/.[!.]* . 2>/dev/null || true
-          rm -rf app_temp
-          if [ -f "main.dart" ]; then
-            cp main.dart lib/main.dart
-          fi
+          cp lib/main.dart /tmp/saved_main.dart
+          flutter create --project-name planner .
+          cp /tmp/saved_main.dart lib/main.dart
 
       - name: Build APK
         run: flutter build apk --release
