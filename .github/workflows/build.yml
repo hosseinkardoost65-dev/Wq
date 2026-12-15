@@ -9,55 +9,48 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Flutter
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.24.5'
           channel: 'stable'
-          cache: true
+          cache: false
 
-      - name: Create Clean Flutter App
+      - name: Create Project and Configure
         run: |
+          # ساخت پروژه نو و خام
           flutter create --org com.planner.app --project-name planner_app my_app
+          
+          # جایگزینی کد
           cp lib/main.dart my_app/lib/main.dart
+          
           cd my_app
-          flutter pub add shared_preferences path_provider image_picker
+          
+          # اضافه کردن نسخه‌های پایدار بدون تداخل SDK
+          flutter pub add shared_preferences:2.3.2 path_provider:2.1.4 image_picker:1.1.2
           flutter pub get
+          
+          # غیرفعال کردن چک‌های سخت‌گیرانه اندروید در build.gradle
+          echo "android.lintOptions.checkReleaseBuilds=false" >> android/gradle.properties
+          echo "android.lintOptions.abortOnError=false" >> android/gradle.properties
 
-          # غیرفعال کردن کامل تسک lintVital روی تمام ساب‌پروژه‌ها و پکیج‌ها در گریدل
-          cat << 'EOF' >> android/build.gradle
-          subprojects {
-              afterEvaluate { project ->
-                  if (project.hasProperty('android')) {
-                      project.android {
-                          lintOptions {
-                              checkReleaseBuilds false
-                              abortOnError false
-                          }
-                      }
-                  }
-                  tasks.matching { it.name.startsWith('lintVital') }.all {
-                      enabled = false
-                  }
-              }
-          }
-          EOF
-
-      - name: Build APK without Lint
+      - name: Build APK
         run: |
-          cd my_app
-          flutter build apk --release --no-tree-shake-icons
+          cd my_app/android
+          ./gradlew assembleRelease -x lint -x lintVitalRelease -x lintVitalAnalyzeRelease --no-daemon
 
-      - name: Upload APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: planner-release-apk
           path: my_app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
