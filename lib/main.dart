@@ -15,7 +15,7 @@ class DodecagonPlannerApp extends StatelessWidget {
       title: 'برنامه‌ریزی روزانه',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        scaffoldBackgroundColor: const Color(0xFFF7F9FC),
+        scaffoldBackgroundColor: const Color(0xFFF4F6F9),
         useMaterial3: true,
       ),
       home: const PlannerScreen(),
@@ -38,7 +38,7 @@ class PlannerScreen extends StatefulWidget {
 }
 
 class _PlannerScreenState extends State<PlannerScreen> {
-  // کلیدها: 0 تا 47 برای AM و 48 تا 95 برای PM
+  // 0..47 برای AM و 48..95 برای PM
   final Map<int, CellData> _cells = {};
 
   final List<Color> _palette = const [
@@ -48,7 +48,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
     Color(0xFF546E7A),
   ];
 
-  // مجموعه کلیدهای انتخاب‌شده برای اعمال گروهی
   final Set<int> _selectedCellKeys = {};
   final TextEditingController _noteController = TextEditingController();
   Color _selectedColor = const Color(0xFF1E88E5);
@@ -75,17 +74,15 @@ class _PlannerScreenState extends State<PlannerScreen> {
     super.dispose();
   }
 
-  // محاسبه کلید سلول زمان جاری برای های‌لایت زنده
-  int get _currentActiveKey {
+  // شماره کلید سلول فعلی
+  int get _currentCellIndex {
     int hour24 = _now.hour;
-    bool isPm = hour24 >= 12;
-    int hour12 = hour24 % 12; // 0 تا 11
-    int ring = _now.minute ~/ 15; // 0 تا 3
-    int base = isPm ? 48 : 0;
+    int base = hour24 >= 12 ? 48 : 0;
+    int hour12 = hour24 % 12;
+    int ring = _now.minute ~/ 15;
     return base + (hour12 * 4 + ring);
   }
 
-  // کلیک روی سلول: افزودن یا حذف از لیست انتخاب چندتایی
   void _toggleCellSelection(int key) {
     setState(() {
       if (_selectedCellKeys.contains(key)) {
@@ -94,7 +91,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
         _selectedCellKeys.add(key);
       }
 
-      // اگر اولین انتخاب است یا مقدار داشت، فرم را مقداردهی کن
       if (_selectedCellKeys.length == 1) {
         int firstKey = _selectedCellKeys.first;
         if (_cells.containsKey(firstKey)) {
@@ -108,22 +104,20 @@ class _PlannerScreenState extends State<PlannerScreen> {
     });
   }
 
-  // ذخیره فعالیت برای تمام خانه‌های انتخاب‌شده
   void _saveSelectedCells() {
     if (_selectedCellKeys.isEmpty) return;
     String text = _noteController.text.trim();
+    if (text.isEmpty) {
+      text = 'بدون عنوان'; // عنوان پیش‌فرض
+    }
 
     setState(() {
       for (int key in _selectedCellKeys) {
-        if (text.isEmpty) {
-          _cells.remove(key);
-        } else {
-          _cells[key] = CellData(
-            color: _selectedColor,
-            note: text,
-            isDone: _cells[key]?.isDone ?? false,
-          );
-        }
+        _cells[key] = CellData(
+          color: _selectedColor,
+          note: text,
+          isDone: _cells[key]?.isDone ?? false,
+        );
       }
       _selectedCellKeys.clear();
       _noteController.clear();
@@ -131,7 +125,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
     FocusScope.of(context).unfocus();
   }
 
-  // حذف گروهی کارهای خانه‌های انتخاب‌شده
   void _deleteSelectedCells() {
     setState(() {
       for (int key in _selectedCellKeys) {
@@ -142,68 +135,104 @@ class _PlannerScreenState extends State<PlannerScreen> {
     });
   }
 
-  String _getKeyTitle(int key) {
+  // تبدیل کلید به دقیقه از ابتدای روز
+  int _keyToMinutes(int key) {
     bool isPm = key >= 48;
     int subKey = isPm ? key - 48 : key;
     int hour = subKey ~/ 4;
     int ring = subKey % 4;
-    int displayHour = (hour == 0) ? 12 : hour;
-    String period = isPm ? 'عصر (PM)' : 'صبح (AM)';
-    return 'ساعت $displayHour $period (دقیقه ${ring * 15} تا ${(ring + 1) * 15})';
+    int hour24 = (isPm ? 12 : 0) + hour;
+    return hour24 * 60 + (ring * 15);
+  }
+
+  String _formatTime(int totalMinutes) {
+    int h = (totalMinutes ~/ 60) % 24;
+    int m = totalMinutes % 60;
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+  }
+
+  // تجمیع بازه‌های زمانی متوالی
+  List<String> _getMergedTimeRanges(List<int> keys) {
+    if (keys.isEmpty) return [];
+    List<int> sorted = List.from(keys)..sort();
+    List<String> ranges = [];
+
+    int startMin = _keyToMinutes(sorted[0]);
+    int endMin = startMin + 15;
+
+    for (int i = 1; i < sorted.length; i++) {
+      int curMin = _keyToMinutes(sorted[i]);
+      if (curMin == endMin) {
+        endMin += 15;
+      } else {
+        ranges.add('از ${_formatTime(startMin)} تا ${_formatTime(endMin)}');
+        startMin = curMin;
+        endMin = startMin + 15;
+      }
+    }
+    ranges.add('از ${_formatTime(startMin)} تا ${_formatTime(endMin)}');
+    return ranges;
   }
 
   @override
   Widget build(BuildContext context) {
+    // گروه‌بندی تسک‌ها بر اساس عنوان و رنگ
+    Map<String, List<MapEntry<int, CellData>>> groupedTasks = {};
+    for (var entry in _cells.entries) {
+      String groupKey = '${entry.value.note}_${entry.value.color.value}';
+      groupedTasks.putIfAbsent(groupKey, () => []).add(entry);
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'ساعت زنده: ${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}:${_now.second.toString().padLeft(2, '0')}',
+          'ساعت: ${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}:${_now.second.toString().padLeft(2, '0')}',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
         backgroundColor: Colors.white,
-        elevation: 1,
+        elevation: 0.5,
       ),
       body: SafeArea(
         child: SingleChildScrollView(
           child: Column(
             children: [
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               // دو دوازده‌ضلعی کنار هم
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                padding: const EdgeInsets.symmetric(horizontal: 6.0),
                 child: Row(
                   children: [
                     Expanded(
                       child: _buildClockCard(
                         title: 'صبح (AM)',
                         isPm: false,
-                        activeKey: _currentActiveKey,
+                        currentTime: _now,
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: _buildClockCard(
                         title: 'عصر (PM)',
                         isPm: true,
-                        activeKey: _currentActiveKey,
+                        currentTime: _now,
                       ),
                     ),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
 
-              // پنل ویرایش و تخصیص گروهی
+              // پنل انتخاب چندتایی
               if (_selectedCellKeys.isNotEmpty) ...[
                 Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 12),
-                  padding: const EdgeInsets.all(12),
+                  margin: const EdgeInsets.symmetric(horizontal: 10),
+                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.blueAccent.withOpacity(0.6), width: 1.5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.blueAccent.withOpacity(0.5)),
                     boxShadow: const [
                       BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))
                     ],
@@ -215,37 +244,28 @@ class _PlannerScreenState extends State<PlannerScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.close, size: 20),
-                            tooltip: 'لغو انتخاب',
+                            icon: const Icon(Icons.close, size: 18),
                             onPressed: () => setState(() => _selectedCellKeys.clear()),
                           ),
                           Text(
-                            'تعداد خانه‌های انتخابی: ${_selectedCellKeys.length}',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.blueAccent),
+                            'تعداد پارت‌های انتخابی: ${_selectedCellKeys.length}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.blueAccent),
                           ),
                           TextButton(
                             onPressed: () => setState(() => _selectedCellKeys.clear()),
-                            child: const Text('انصراف', style: TextStyle(fontSize: 12)),
+                            child: const Text('انصراف', style: TextStyle(fontSize: 11)),
                           )
                         ],
                       ),
-                      const Divider(height: 12),
-                      const Text(
-                        'انتخاب رنگ برای خانه‌های انتخابی:',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(fontSize: 12, color: Colors.black87),
-                      ),
-                      const SizedBox(height: 6),
-                      // پالت رنگ
                       Wrap(
                         alignment: WrapAlignment.center,
-                        spacing: 8,
+                        spacing: 6,
                         children: _palette.map((c) {
                           return GestureDetector(
                             onTap: () => setState(() => _selectedColor = c),
                             child: Container(
-                              width: 28,
-                              height: 28,
+                              width: 24,
+                              height: 24,
                               decoration: BoxDecoration(
                                 color: c,
                                 shape: BoxShape.circle,
@@ -258,29 +278,33 @@ class _PlannerScreenState extends State<PlannerScreen> {
                           );
                         }).toList(),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       TextField(
                         controller: _noteController,
                         textDirection: TextDirection.rtl,
+                        style: const TextStyle(fontSize: 13),
                         decoration: const InputDecoration(
-                          hintText: 'توضیحات یا عنوان کار مشترک...',
+                          hintText: 'عنوان کار (خالی = بدون عنوان)...',
                           border: OutlineInputBorder(),
                           isDense: true,
+                          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 6),
                       Row(
                         children: [
                           TextButton.icon(
                             onPressed: _deleteSelectedCells,
-                            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
-                            label: const Text('حذف تسک این خانه‌ها', style: TextStyle(color: Colors.red, fontSize: 12)),
+                            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 16),
+                            label: const Text('حذف تسک', style: TextStyle(color: Colors.red, fontSize: 11)),
                           ),
                           const Spacer(),
-                          ElevatedButton.icon(
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            ),
                             onPressed: _saveSelectedCells,
-                            icon: const Icon(Icons.check, size: 18),
-                            label: const Text('تخصیص به همه خانه‌ها'),
+                            child: const Text('تخصیص تسک', style: TextStyle(fontSize: 12)),
                           ),
                         ],
                       ),
@@ -289,17 +313,17 @@ class _PlannerScreenState extends State<PlannerScreen> {
                 ),
               ],
 
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
 
-              // چک‌لیست کارهای روزانه
+              // چک‌لیست درختی کارهای روزانه
               Container(
-                margin: const EdgeInsets.symmetric(horizontal: 12),
-                padding: const EdgeInsets.all(12),
+                margin: const EdgeInsets.symmetric(horizontal: 10),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                   boxShadow: const [
-                    BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1))
+                    BoxShadow(color: Colors.black12, blurRadius: 3, offset: Offset(0, 1))
                   ],
                 ),
                 child: Column(
@@ -308,76 +332,99 @@ class _PlannerScreenState extends State<PlannerScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          'تعداد کارها: ${_cells.length}',
-                          style: const TextStyle(fontSize: 12, color: Colors.grey),
-                        ),
-                        const Text(
-                          'چک‌لیست کارهای روزانه',
-                          textDirection: TextDirection.rtl,
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                        ),
+                        Text('تعداد دسته‌ها: ${groupedTasks.length}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                        const Text('چک‌لیست درختی کارهای روزانه', textDirection: TextDirection.rtl, style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
                       ],
                     ),
-                    const Divider(),
-                    if (_cells.isEmpty)
+                    const Divider(height: 14),
+                    if (groupedTasks.isEmpty)
                       const Padding(
-                        padding: EdgeInsets.all(16.0),
+                        padding: EdgeInsets.all(14.0),
                         child: Text(
-                          'چند خانه از ساعت را هم‌زمان لمس کنید تا تسک مشترک تعریف کنید.',
+                          'خانه‌های مورد نظر از ساعت را لمس کنید تا تسک مشترک ایجاد شود.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey, fontSize: 13),
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
                         ),
                       )
                     else
-                      ..._cells.entries.map((entry) {
-                        int key = entry.key;
-                        CellData cell = entry.value;
-                        bool isSelected = _selectedCellKeys.contains(key);
+                      ...groupedTasks.entries.map((group) {
+                        var taskList = group.value;
+                        String note = taskList.first.value.note;
+                        Color groupColor = taskList.first.value.color;
+                        List<int> keys = taskList.map((e) => e.key).toList();
+                        List<String> mergedRanges = _getMergedTimeRanges(keys);
+                        bool allDone = taskList.every((e) => e.value.isDone);
 
                         return Container(
-                          margin: const EdgeInsets.symmetric(vertical: 4),
+                          margin: const EdgeInsets.symmetric(vertical: 3),
                           decoration: BoxDecoration(
-                            color: isSelected ? Colors.amber.shade50 : Colors.grey.shade50,
+                            border: Border.all(color: groupColor.withOpacity(0.5), width: 1.2),
                             borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isSelected ? Colors.orange : Colors.grey.shade300,
-                              width: isSelected ? 1.5 : 0.8,
-                            ),
+                            color: groupColor.withOpacity(0.04),
                           ),
-                          child: ListTile(
-                            dense: true,
-                            onTap: () => _toggleCellSelection(key),
-                            leading: Checkbox(
-                              value: cell.isDone,
-                              onChanged: (val) {
-                                setState(() {
-                                  cell.isDone = val ?? false;
-                                });
-                              },
-                            ),
-                            title: Text(
-                              cell.note,
-                              textDirection: TextDirection.rtl,
-                              style: TextStyle(
-                                fontSize: 13,
-                                decoration: cell.isDone ? TextDecoration.lineThrough : null,
-                                color: cell.isDone ? Colors.grey : Colors.black87,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                          child: Theme(
+                            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                            child: ExpansionTile(
+                              dense: true,
+                              leading: Checkbox(
+                                value: allDone,
+                                activeColor: groupColor,
+                                onChanged: (val) {
+                                  setState(() {
+                                    for (var item in taskList) {
+                                      item.value.isDone = val ?? false;
+                                    }
+                                  });
+                                },
                               ),
-                            ),
-                            subtitle: Text(
-                              _getKeyTitle(key),
-                              textDirection: TextDirection.rtl,
-                              style: const TextStyle(fontSize: 10, color: Colors.black54),
-                            ),
-                            trailing: Container(
-                              width: 14,
-                              height: 14,
-                              decoration: BoxDecoration(
-                                color: cell.color,
-                                shape: BoxShape.circle,
+                              title: Text(
+                                note,
+                                textDirection: TextDirection.rtl,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: allDone ? Colors.grey : groupColor,
+                                  decoration: allDone ? TextDecoration.lineThrough : null,
+                                ),
                               ),
+                              subtitle: Text(
+                                'مجموع پارت‌ها: ${keys.length * 15} دقیقه (${mergedRanges.join(' ، ')})',
+                                textDirection: TextDirection.rtl,
+                                style: const TextStyle(fontSize: 10, color: Colors.black54),
+                              ),
+                              trailing: Container(
+                                width: 12,
+                                height: 12,
+                                decoration: BoxDecoration(color: groupColor, shape: BoxShape.circle),
+                              ),
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      const Text('بازه(های) زمانی این تسک:', textDirection: TextDirection.rtl, style: TextStyle(fontSize: 10, color: Colors.grey)),
+                                      const SizedBox(height: 2),
+                                      ...mergedRanges.map((r) => Text('• $r', textDirection: TextDirection.rtl, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
+                                      const SizedBox(height: 6),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TextButton.icon(
+                                          onPressed: () {
+                                            setState(() {
+                                              for (var k in keys) {
+                                                _cells.remove(k);
+                                              }
+                                            });
+                                          },
+                                          icon: const Icon(Icons.delete, size: 14, color: Colors.red),
+                                          label: const Text('حذف کل این گروه', style: TextStyle(color: Colors.red, fontSize: 10)),
+                                        ),
+                                      )
+                                    ],
+                                  ),
+                                )
+                              ],
                             ),
                           ),
                         );
@@ -393,15 +440,15 @@ class _PlannerScreenState extends State<PlannerScreen> {
     );
   }
 
-  Widget _buildClockCard({required String title, required bool isPm, required int activeKey}) {
+  Widget _buildClockCard({required String title, required bool isPm, required DateTime currentTime}) {
     int baseKey = isPm ? 48 : 0;
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         boxShadow: const [
-          BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))
+          BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1))
         ],
       ),
       child: Column(
@@ -409,12 +456,12 @@ class _PlannerScreenState extends State<PlannerScreen> {
           Text(
             title,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.bold,
               color: isPm ? Colors.deepPurple : Colors.blueGrey,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           LayoutBuilder(
             builder: (ctx, constraints) {
               double size = constraints.maxWidth;
@@ -424,7 +471,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   Offset center = Offset(size / 2, size / 2);
                   Offset d = local - center;
                   double r = d.distance;
-                  double maxR = (size / 2) * 0.78;
+                  double maxR = (size / 2) * 0.70; // اندازه کوچک‌تر شده
                   if (r > maxR) return;
 
                   double angle = math.atan2(d.dy, d.dx);
@@ -445,8 +492,9 @@ class _PlannerScreenState extends State<PlannerScreen> {
                     painter: MiniDodecagonPainter(
                       cells: _cells,
                       baseKey: baseKey,
-                      activeKey: activeKey,
+                      currentTime: currentTime,
                       selectedKeys: _selectedCellKeys,
+                      currentCellIndex: _currentCellIndex,
                     ),
                   ),
                 ),
@@ -462,14 +510,16 @@ class _PlannerScreenState extends State<PlannerScreen> {
 class MiniDodecagonPainter extends CustomPainter {
   final Map<int, CellData> cells;
   final int baseKey;
-  final int activeKey;
+  final DateTime currentTime;
   final Set<int> selectedKeys;
+  final int currentCellIndex;
 
   MiniDodecagonPainter({
     required this.cells,
     required this.baseKey,
-    required this.activeKey,
+    required this.currentTime,
     required this.selectedKeys,
+    required this.currentCellIndex,
   });
 
   final List<String> romanNumerals = const [
@@ -477,7 +527,6 @@ class MiniDodecagonPainter extends CustomPainter {
     'VI', 'VII', 'VIII', 'IX', 'X', 'XI'
   ];
 
-  // ۱۲ رنگ تفکیک‌شده و پررنگ برای اعداد هر ضلع
   final List<Color> romanColors = const [
     Color(0xFFD32F2F), Color(0xFFE65100), Color(0xFFF57F17),
     Color(0xFF2E7D32), Color(0xFF00838F), Color(0xFF1565C0),
@@ -488,15 +537,20 @@ class MiniDodecagonPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final maxR = (math.min(size.width, size.height) / 2) * 0.78;
+    // اندازه کوچک‌تر شده تا ارقام روی رأس‌ها بدون فشردگی جا شوند
+    final maxR = (math.min(size.width, size.height) / 2) * 0.70;
     final ringStep = maxR / 4;
 
     final linePaint = Paint()
       ..color = Colors.black45
-      ..strokeWidth = 0.9
+      ..strokeWidth = 0.8
       ..style = PaintingStyle.stroke;
 
-    // 1. رسم و رنگ‌آمیزی سلول‌ها
+    final hatchPaint = Paint()
+      ..color = Colors.black.withOpacity(0.08)
+      ..strokeWidth = 1.0;
+
+    // 1. رسم و رنگ‌آمیزی سلول‌ها + اعمال هاشور کم‌رنگ برای زمان گذشته
     for (int hour = 0; hour < 12; hour++) {
       for (int ring = 0; ring < 4; ring++) {
         int key = baseKey + (hour * 4 + ring);
@@ -519,7 +573,7 @@ class MiniDodecagonPainter extends CustomPainter {
           path.close();
         }
 
-        // رنگ تسک
+        // رنگ اصلی سلول
         if (cells.containsKey(key)) {
           canvas.drawPath(
             path,
@@ -529,43 +583,38 @@ class MiniDodecagonPainter extends CustomPainter {
           );
         }
 
-        // های‌لایت انتخاب گروهی
+        // هاشور کم‌رنگ برای زمان‌های سپری‌شده از روز
+        if (key < currentCellIndex) {
+          canvas.save();
+          canvas.clipPath(path);
+          // خطوط مورب هاشور
+          Rect bounds = path.getBounds();
+          for (double x = bounds.left - bounds.height; x < bounds.right + bounds.height; x += 6) {
+            canvas.drawLine(Offset(x, bounds.top), Offset(x + bounds.height, bounds.bottom), hatchPaint);
+          }
+          canvas.restore();
+        }
+
+        // های‌لایت زرد برای انتخاب گروهی
         if (selectedKeys.contains(key)) {
           canvas.drawPath(
             path,
             Paint()
-              ..color = Colors.amber.withOpacity(0.65)
+              ..color = Colors.amber.withOpacity(0.6)
               ..style = PaintingStyle.fill,
           );
           canvas.drawPath(
             path,
             Paint()
               ..color = Colors.black87
-              ..strokeWidth = 2
-              ..style = PaintingStyle.stroke,
-          );
-        }
-
-        // های‌لایت زنده ساعت جاری سیستم
-        if (activeKey == key) {
-          canvas.drawPath(
-            path,
-            Paint()
-              ..color = Colors.redAccent.withOpacity(0.55)
-              ..style = PaintingStyle.fill,
-          );
-          canvas.drawPath(
-            path,
-            Paint()
-              ..color = Colors.red
-              ..strokeWidth = 2.5
+              ..strokeWidth = 1.8
               ..style = PaintingStyle.stroke,
           );
         }
       }
     }
 
-    // 2. اضلاع دوازده‌ضلعی متحدالمرکز
+    // 2. حلقه‌های متحدالمرکز دوازده‌ضلعی
     for (int ring = 1; ring <= 4; ring++) {
       double r = ring * ringStep;
       Path poly = Path();
@@ -583,7 +632,7 @@ class MiniDodecagonPainter extends CustomPainter {
       canvas.drawPath(poly, linePaint);
     }
 
-    // 3. خطوط شعاعی
+    // 3. خطوط شعاعی تقسیم‌بندی ساعت‌ها
     for (int i = 0; i < 12; i++) {
       double a = -math.pi / 2 + i * (2 * math.pi / 12);
       double x = center.dx + maxR * math.cos(a);
@@ -591,36 +640,61 @@ class MiniDodecagonPainter extends CustomPainter {
       canvas.drawLine(center, Offset(x, y), linePaint);
     }
 
-    // 4. رسم اعداد رومی دقیقاً روی اضلاع بیرونی با رنگ‌های تفکیک‌شده
-    // فاصله مرکز تا میانهٔ هر ضلع در ۱۲ضلعی منتظم: R * cos(pi/12)
-    final double sideMidRadius = maxR * math.cos(math.pi / 12);
+    // 4. رسم اعداد دقیقاً بر روی رأس‌های دوازده‌ضلعی با رنگ‌های متفاوت
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
+    final double vertexTextRadius = maxR + 11.0; // درست بیرون رأس‌ها
 
     for (int i = 0; i < 12; i++) {
-      // زاویه وسط ضلع i ام
-      double aMid = -math.pi / 2 + i * (2 * math.pi / 12) + (math.pi / 12);
-      double x = center.dx + sideMidRadius * math.cos(aMid);
-      double y = center.dy + sideMidRadius * math.sin(aMid);
+      // زاویه دقیق هر رأس ساعت
+      double aVertex = -math.pi / 2 + i * (2 * math.pi / 12);
+      double x = center.dx + vertexTextRadius * math.cos(aVertex);
+      double y = center.dy + vertexTextRadius * math.sin(aVertex);
 
       textPainter.text = TextSpan(
         text: romanNumerals[i],
         style: TextStyle(
           color: romanColors[i],
-          fontSize: 9.5,
+          fontSize: 9.0,
           fontWeight: FontWeight.w900,
           shadows: const [
-            Shadow(color: Colors.white, blurRadius: 3),
-            Shadow(color: Colors.white, blurRadius: 1),
+            Shadow(color: Colors.white, blurRadius: 2),
+            Shadow(color: Colors.white, blurRadius: 4),
           ],
         ),
       );
       textPainter.layout();
 
-      // چاپ دقیق در مرکز ضلع
       textPainter.paint(
         canvas,
         Offset(x - textPainter.width / 2, y - textPainter.height / 2),
       );
+    }
+
+    // 5. عقربه خطی زنده و متحرک (به‌جای رنگ‌آمیزی کل ۱۵ دقیقه)
+    bool isCurrentAm = currentTime.hour < 12;
+    bool isClockAm = (baseKey == 0);
+
+    if (isCurrentAm == isClockAm) {
+      // محاسبه زاویه پیوسته بر حسب ساعت، دقیقه و ثانیه
+      int h12 = currentTime.hour % 12;
+      double totalFraction = (h12 * 3600 + currentTime.minute * 60 + currentTime.second) / (12 * 3600);
+      double handAngle = -math.pi / 2 + totalFraction * 2 * math.pi;
+
+      final handPaint = Paint()
+        ..color = Colors.redAccent
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round;
+
+      double endX = center.dx + maxR * math.cos(handAngle);
+      double endY = center.dy + maxR * math.sin(handAngle);
+
+      // خط عقربه ساعت
+      canvas.drawLine(center, Offset(endX, endY), handPaint);
+
+      // نشانگر قرمز در نوک عقربه
+      canvas.drawCircle(Offset(endX, endY), 3.0, Paint()..color = Colors.red);
+      // نقطه قرمز در مرکز
+      canvas.drawCircle(center, 3.5, Paint()..color = Colors.red);
     }
   }
 
