@@ -27,21 +27,11 @@ jobs:
 
       - name: Create Base Flutter App & Inject Code
         run: |
-          # پشتیبان‌گیری از کد اصلی شما
           cp lib/main.dart /tmp/my_main.dart
-          
-          # ساخت پروژه پایه فلاتر
           cd ..
           flutter create --org com.planner.app --project-name wq planner_project
           cd planner_project
-          
-          # افزودن پکیج ذخیره‌سازی داده‌ها
-          flutter pub add shared_preferences
-          
-          # بازگرداندن فایل اصلی شما به داخل پروژه
           cp /tmp/my_main.dart lib/main.dart
-          
-          # بیلد APK
           flutter build apk --release
 
       - name: Upload APK Artifact
