@@ -48,7 +48,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
     Color(0xFF546E7A),
   ];
 
-  int? _selectedCellKey;
+  // مجموعه کلیدهای انتخاب‌شده برای اعمال گروهی
+  final Set<int> _selectedCellKeys = {};
   final TextEditingController _noteController = TextEditingController();
   Color _selectedColor = const Color(0xFF1E88E5);
 
@@ -84,33 +85,61 @@ class _PlannerScreenState extends State<PlannerScreen> {
     return base + (hour12 * 4 + ring);
   }
 
-  void _selectCell(int key) {
+  // کلیک روی سلول: افزودن یا حذف از لیست انتخاب چندتایی
+  void _toggleCellSelection(int key) {
     setState(() {
-      _selectedCellKey = key;
-      if (_cells.containsKey(key)) {
-        _noteController.text = _cells[key]!.note;
-        _selectedColor = _cells[key]!.color;
+      if (_selectedCellKeys.contains(key)) {
+        _selectedCellKeys.remove(key);
       } else {
-        _noteController.text = '';
-        _selectedColor = _palette[5];
+        _selectedCellKeys.add(key);
+      }
+
+      // اگر اولین انتخاب است یا مقدار داشت، فرم را مقداردهی کن
+      if (_selectedCellKeys.length == 1) {
+        int firstKey = _selectedCellKeys.first;
+        if (_cells.containsKey(firstKey)) {
+          _noteController.text = _cells[firstKey]!.note;
+          _selectedColor = _cells[firstKey]!.color;
+        } else {
+          _noteController.text = '';
+          _selectedColor = _palette[5];
+        }
       }
     });
   }
 
-  void _saveCurrentCell() {
-    if (_selectedCellKey == null) return;
+  // ذخیره فعالیت برای تمام خانه‌های انتخاب‌شده
+  void _saveSelectedCells() {
+    if (_selectedCellKeys.isEmpty) return;
+    String text = _noteController.text.trim();
+
     setState(() {
-      if (_noteController.text.trim().isEmpty) {
-        _cells.remove(_selectedCellKey);
-      } else {
-        _cells[_selectedCellKey!] = CellData(
-          color: _selectedColor,
-          note: _noteController.text.trim(),
-          isDone: _cells[_selectedCellKey]?.isDone ?? false,
-        );
+      for (int key in _selectedCellKeys) {
+        if (text.isEmpty) {
+          _cells.remove(key);
+        } else {
+          _cells[key] = CellData(
+            color: _selectedColor,
+            note: text,
+            isDone: _cells[key]?.isDone ?? false,
+          );
+        }
       }
+      _selectedCellKeys.clear();
+      _noteController.clear();
     });
     FocusScope.of(context).unfocus();
+  }
+
+  // حذف گروهی کارهای خانه‌های انتخاب‌شده
+  void _deleteSelectedCells() {
+    setState(() {
+      for (int key in _selectedCellKeys) {
+        _cells.remove(key);
+      }
+      _selectedCellKeys.clear();
+      _noteController.clear();
+    });
   }
 
   String _getKeyTitle(int key) {
@@ -128,7 +157,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          'ساعت جاری: ${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}:${_now.second.toString().padLeft(2, '0')}',
+          'ساعت زنده: ${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}:${_now.second.toString().padLeft(2, '0')}',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
@@ -166,15 +195,15 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
               const SizedBox(height: 10),
 
-              // پنل ویرایش سریع در همان صفحه
-              if (_selectedCellKey != null) ...[
+              // پنل ویرایش و تخصیص گروهی
+              if (_selectedCellKeys.isNotEmpty) ...[
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.blueAccent.withOpacity(0.5)),
+                    border: Border.all(color: Colors.blueAccent.withOpacity(0.6), width: 1.5),
                     boxShadow: const [
                       BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))
                     ],
@@ -186,17 +215,25 @@ class _PlannerScreenState extends State<PlannerScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           IconButton(
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () => setState(() => _selectedCellKey = null),
+                            icon: const Icon(Icons.close, size: 20),
+                            tooltip: 'لغو انتخاب',
+                            onPressed: () => setState(() => _selectedCellKeys.clear()),
                           ),
-                          Expanded(
-                            child: Text(
-                              _getKeyTitle(_selectedCellKey!),
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                            ),
+                          Text(
+                            'تعداد خانه‌های انتخابی: ${_selectedCellKeys.length}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.blueAccent),
                           ),
+                          TextButton(
+                            onPressed: () => setState(() => _selectedCellKeys.clear()),
+                            child: const Text('انصراف', style: TextStyle(fontSize: 12)),
+                          )
                         ],
+                      ),
+                      const Divider(height: 12),
+                      const Text(
+                        'انتخاب رنگ برای خانه‌های انتخابی:',
+                        textAlign: TextAlign.right,
+                        style: TextStyle(fontSize: 12, color: Colors.black87),
                       ),
                       const SizedBox(height: 6),
                       // پالت رنگ
@@ -207,8 +244,8 @@ class _PlannerScreenState extends State<PlannerScreen> {
                           return GestureDetector(
                             onTap: () => setState(() => _selectedColor = c),
                             child: Container(
-                              width: 26,
-                              height: 26,
+                              width: 28,
+                              height: 28,
                               decoration: BoxDecoration(
                                 color: c,
                                 shape: BoxShape.circle,
@@ -226,29 +263,24 @@ class _PlannerScreenState extends State<PlannerScreen> {
                         controller: _noteController,
                         textDirection: TextDirection.rtl,
                         decoration: const InputDecoration(
-                          hintText: 'توضیحات کار این بازه...',
+                          hintText: 'توضیحات یا عنوان کار مشترک...',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       Row(
                         children: [
-                          if (_cells.containsKey(_selectedCellKey))
-                            TextButton.icon(
-                              onPressed: () {
-                                setState(() {
-                                  _cells.remove(_selectedCellKey);
-                                  _selectedCellKey = null;
-                                });
-                              },
-                              icon: const Icon(Icons.delete, color: Colors.red, size: 18),
-                              label: const Text('حذف', style: TextStyle(color: Colors.red)),
-                            ),
+                          TextButton.icon(
+                            onPressed: _deleteSelectedCells,
+                            icon: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
+                            label: const Text('حذف تسک این خانه‌ها', style: TextStyle(color: Colors.red, fontSize: 12)),
+                          ),
                           const Spacer(),
-                          ElevatedButton(
-                            onPressed: _saveCurrentCell,
-                            child: const Text('ثبت و ذخیره'),
+                          ElevatedButton.icon(
+                            onPressed: _saveSelectedCells,
+                            icon: const Icon(Icons.check, size: 18),
+                            label: const Text('تخصیص به همه خانه‌ها'),
                           ),
                         ],
                       ),
@@ -259,7 +291,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
               const SizedBox(height: 12),
 
-              // بخش چک‌لیست برنامه‌ها
+              // چک‌لیست کارهای روزانه
               Container(
                 margin: const EdgeInsets.symmetric(horizontal: 12),
                 padding: const EdgeInsets.all(12),
@@ -273,17 +305,26 @@ class _PlannerScreenState extends State<PlannerScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text(
-                      'چک‌لیست کارهای روزانه',
-                      textDirection: TextDirection.rtl,
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'تعداد کارها: ${_cells.length}',
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                        ),
+                        const Text(
+                          'چک‌لیست کارهای روزانه',
+                          textDirection: TextDirection.rtl,
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                        ),
+                      ],
                     ),
                     const Divider(),
                     if (_cells.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(16.0),
                         child: Text(
-                          'روی هر خانه از ساعت لمس کنید تا برنامه بنویسید.',
+                          'چند خانه از ساعت را هم‌زمان لمس کنید تا تسک مشترک تعریف کنید.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey, fontSize: 13),
                         ),
@@ -292,7 +333,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       ..._cells.entries.map((entry) {
                         int key = entry.key;
                         CellData cell = entry.value;
-                        bool isSelected = _selectedCellKey == key;
+                        bool isSelected = _selectedCellKeys.contains(key);
 
                         return Container(
                           margin: const EdgeInsets.symmetric(vertical: 4),
@@ -306,7 +347,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                           ),
                           child: ListTile(
                             dense: true,
-                            onTap: () => _selectCell(key),
+                            onTap: () => _toggleCellSelection(key),
                             leading: Checkbox(
                               value: cell.isDone,
                               onChanged: (val) {
@@ -383,7 +424,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   Offset center = Offset(size / 2, size / 2);
                   Offset d = local - center;
                   double r = d.distance;
-                  double maxR = (size / 2) * 0.80;
+                  double maxR = (size / 2) * 0.78;
                   if (r > maxR) return;
 
                   double angle = math.atan2(d.dy, d.dx);
@@ -395,7 +436,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   if (ring > 3) ring = 3;
 
                   int cellKey = baseKey + (hour * 4 + ring);
-                  _selectCell(cellKey);
+                  _toggleCellSelection(cellKey);
                 },
                 child: SizedBox(
                   width: size,
@@ -405,7 +446,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                       cells: _cells,
                       baseKey: baseKey,
                       activeKey: activeKey,
-                      selectedKey: _selectedCellKey,
+                      selectedKeys: _selectedCellKeys,
                     ),
                   ),
                 ),
@@ -422,13 +463,13 @@ class MiniDodecagonPainter extends CustomPainter {
   final Map<int, CellData> cells;
   final int baseKey;
   final int activeKey;
-  final int? selectedKey;
+  final Set<int> selectedKeys;
 
   MiniDodecagonPainter({
     required this.cells,
     required this.baseKey,
     required this.activeKey,
-    required this.selectedKey,
+    required this.selectedKeys,
   });
 
   final List<String> romanNumerals = const [
@@ -436,10 +477,18 @@ class MiniDodecagonPainter extends CustomPainter {
     'VI', 'VII', 'VIII', 'IX', 'X', 'XI'
   ];
 
+  // ۱۲ رنگ تفکیک‌شده و پررنگ برای اعداد هر ضلع
+  final List<Color> romanColors = const [
+    Color(0xFFD32F2F), Color(0xFFE65100), Color(0xFFF57F17),
+    Color(0xFF2E7D32), Color(0xFF00838F), Color(0xFF1565C0),
+    Color(0xFF6A1B9A), Color(0xFFAD1457), Color(0xFF4E342E),
+    Color(0xFF37474F), Color(0xFF00695C), Color(0xFFBF360C)
+  ];
+
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final maxR = (math.min(size.width, size.height) / 2) * 0.80;
+    final maxR = (math.min(size.width, size.height) / 2) * 0.78;
     final ringStep = maxR / 4;
 
     final linePaint = Paint()
@@ -447,7 +496,7 @@ class MiniDodecagonPainter extends CustomPainter {
       ..strokeWidth = 0.9
       ..style = PaintingStyle.stroke;
 
-    // 1. رنگ‌آمیزی سلول‌ها
+    // 1. رسم و رنگ‌آمیزی سلول‌ها
     for (int hour = 0; hour < 12; hour++) {
       for (int ring = 0; ring < 4; ring++) {
         int key = baseKey + (hour * 4 + ring);
@@ -470,7 +519,7 @@ class MiniDodecagonPainter extends CustomPainter {
           path.close();
         }
 
-        // پر کردن با رنگ تسک در صورت وجود
+        // رنگ تسک
         if (cells.containsKey(key)) {
           canvas.drawPath(
             path,
@@ -480,8 +529,8 @@ class MiniDodecagonPainter extends CustomPainter {
           );
         }
 
-        // های‌لایت سلول انتخاب‌شده
-        if (selectedKey == key) {
+        // های‌لایت انتخاب گروهی
+        if (selectedKeys.contains(key)) {
           canvas.drawPath(
             path,
             Paint()
@@ -491,7 +540,7 @@ class MiniDodecagonPainter extends CustomPainter {
           canvas.drawPath(
             path,
             Paint()
-              ..color = Colors.black
+              ..color = Colors.black87
               ..strokeWidth = 2
               ..style = PaintingStyle.stroke,
           );
@@ -516,7 +565,7 @@ class MiniDodecagonPainter extends CustomPainter {
       }
     }
 
-    // 2. حلقه‌های متحدالمرکز
+    // 2. اضلاع دوازده‌ضلعی متحدالمرکز
     for (int ring = 1; ring <= 4; ring++) {
       double r = ring * ringStep;
       Path poly = Path();
@@ -542,23 +591,32 @@ class MiniDodecagonPainter extends CustomPainter {
       canvas.drawLine(center, Offset(x, y), linePaint);
     }
 
-    // 4. اعداد رومی ساعت
+    // 4. رسم اعداد رومی دقیقاً روی اضلاع بیرونی با رنگ‌های تفکیک‌شده
+    // فاصله مرکز تا میانهٔ هر ضلع در ۱۲ضلعی منتظم: R * cos(pi/12)
+    final double sideMidRadius = maxR * math.cos(math.pi / 12);
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
+
     for (int i = 0; i < 12; i++) {
-      double a = -math.pi / 2 + i * (2 * math.pi / 12) + (math.pi / 12);
-      double numR = maxR + 10;
-      double x = center.dx + numR * math.cos(a);
-      double y = center.dy + numR * math.sin(a);
+      // زاویه وسط ضلع i ام
+      double aMid = -math.pi / 2 + i * (2 * math.pi / 12) + (math.pi / 12);
+      double x = center.dx + sideMidRadius * math.cos(aMid);
+      double y = center.dy + sideMidRadius * math.sin(aMid);
 
       textPainter.text = TextSpan(
         text: romanNumerals[i],
-        style: const TextStyle(
-          color: Colors.black87,
-          fontSize: 9,
-          fontWeight: FontWeight.bold,
+        style: TextStyle(
+          color: romanColors[i],
+          fontSize: 9.5,
+          fontWeight: FontWeight.w900,
+          shadows: const [
+            Shadow(color: Colors.white, blurRadius: 3),
+            Shadow(color: Colors.white, blurRadius: 1),
+          ],
         ),
       );
       textPainter.layout();
+
+      // چاپ دقیق در مرکز ضلع
       textPainter.paint(
         canvas,
         Offset(x - textPainter.width / 2, y - textPainter.height / 2),
