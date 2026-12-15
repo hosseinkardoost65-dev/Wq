@@ -81,7 +81,7 @@ class PlannerPersistence {
     Directory? base;
     try { base = await getExternalStorageDirectory(); } catch (_) {}
     base ??= await getApplicationDocumentsDirectory();
-    final dir = Directory('${base.path}/planner');
+    final dir = Directory('${base!.path}/planner');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -335,7 +335,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           SettingsScreen(
             dailyStorage: _dailyStorage,
             onUpdateTheme: widget.onUpdateTheme,
-          ,
             onDataChanged: _onDataChanged,
           ),
         ],
