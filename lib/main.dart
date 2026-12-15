@@ -38,7 +38,6 @@ class PlannerScreen extends StatefulWidget {
 }
 
 class _PlannerScreenState extends State<PlannerScreen> {
-  // 0..47 برای AM و 48..95 برای PM
   final Map<int, CellData> _cells = {};
 
   final List<Color> _palette = const [
@@ -74,7 +73,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
     super.dispose();
   }
 
-  // شماره کلید سلول فعلی
   int get _currentCellIndex {
     int hour24 = _now.hour;
     int base = hour24 >= 12 ? 48 : 0;
@@ -108,7 +106,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
     if (_selectedCellKeys.isEmpty) return;
     String text = _noteController.text.trim();
     if (text.isEmpty) {
-      text = 'بدون عنوان'; // عنوان پیش‌فرض
+      text = 'بدون عنوان';
     }
 
     setState(() {
@@ -135,7 +133,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
     });
   }
 
-  // تبدیل کلید به دقیقه از ابتدای روز
   int _keyToMinutes(int key) {
     bool isPm = key >= 48;
     int subKey = isPm ? key - 48 : key;
@@ -151,7 +148,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
     return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
   }
 
-  // تجمیع بازه‌های زمانی متوالی
   List<String> _getMergedTimeRanges(List<int> keys) {
     if (keys.isEmpty) return [];
     List<int> sorted = List.from(keys)..sort();
@@ -176,7 +172,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // گروه‌بندی تسک‌ها بر اساس عنوان و رنگ
     Map<String, List<MapEntry<int, CellData>>> groupedTasks = {};
     for (var entry in _cells.entries) {
       String groupKey = '${entry.value.note}_${entry.value.color.value}';
@@ -198,7 +193,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
           child: Column(
             children: [
               const SizedBox(height: 6),
-              // دو دوازده‌ضلعی کنار هم
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6.0),
                 child: Row(
@@ -224,7 +218,6 @@ class _PlannerScreenState extends State<PlannerScreen> {
 
               const SizedBox(height: 8),
 
-              // پنل انتخاب چندتایی
               if (_selectedCellKeys.isNotEmpty) ...[
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 10),
@@ -471,7 +464,7 @@ class _PlannerScreenState extends State<PlannerScreen> {
                   Offset center = Offset(size / 2, size / 2);
                   Offset d = local - center;
                   double r = d.distance;
-                  double maxR = (size / 2) * 0.70; // اندازه کوچک‌تر شده
+                  double maxR = (size / 2) * 0.58; // شعاع کوچک‌تر شده
                   if (r > maxR) return;
 
                   double angle = math.atan2(d.dy, d.dx);
@@ -537,8 +530,8 @@ class MiniDodecagonPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    // اندازه کوچک‌تر شده تا ارقام روی رأس‌ها بدون فشردگی جا شوند
-    final maxR = (math.min(size.width, size.height) / 2) * 0.70;
+    // اندازه کوچک‌تر (0.58) برای نمایش بازتر و شکیل‌تر اعداد
+    final maxR = (math.min(size.width, size.height) / 2) * 0.58;
     final ringStep = maxR / 4;
 
     final linePaint = Paint()
@@ -550,7 +543,16 @@ class MiniDodecagonPainter extends CustomPainter {
       ..color = Colors.black.withOpacity(0.08)
       ..strokeWidth = 1.0;
 
-    // 1. رسم و رنگ‌آمیزی سلول‌ها + اعمال هاشور کم‌رنگ برای زمان گذشته
+    // محاسبه پیشرفت تدریجی در پارتیشن ۱۵ دقیقه‌ایِ جاری بر حسب ثانیه
+    bool isCurrentAm = currentTime.hour < 12;
+    bool isClockAm = (baseKey == 0);
+    double partitionProgress = 0.0;
+    if (isCurrentAm == isClockAm) {
+      int secondInQuarter = (currentTime.minute % 15) * 60 + currentTime.second;
+      partitionProgress = secondInQuarter / 900.0; // نسبت ۰ تا ۱ از ۱۵ دقیقه
+    }
+
+    // 1. رسم و های‌لایت سلول‌ها
     for (int hour = 0; hour < 12; hour++) {
       for (int ring = 0; ring < 4; ring++) {
         int key = baseKey + (hour * 4 + ring);
@@ -573,7 +575,7 @@ class MiniDodecagonPainter extends CustomPainter {
           path.close();
         }
 
-        // رنگ اصلی سلول
+        // رنگ تسک کاربر
         if (cells.containsKey(key)) {
           canvas.drawPath(
             path,
@@ -583,24 +585,68 @@ class MiniDodecagonPainter extends CustomPainter {
           );
         }
 
-        // هاشور کم‌رنگ برای زمان‌های سپری‌شده از روز
+        // های‌لایت تدریجی پارتیشن حاضر با گذشت هر ثانیه
+        if (key == currentCellIndex && (isCurrentAm == isClockAm)) {
+          double aCurrent = aStart + (aEnd - aStart) * partitionProgress;
+          Path progressPath = Path();
+          if (rInner == 0) {
+            progressPath.moveTo(center.dx, center.dy);
+            progressPath.lineTo(center.dx + rOuter * math.cos(aStart), center.dy + rOuter * math.sin(aStart));
+            progressPath.arcToPoint(
+              Offset(center.dx + rOuter * math.cos(aCurrent), center.dy + rOuter * math.sin(aCurrent)),
+              radius: Radius.circular(rOuter),
+            );
+            progressPath.close();
+          } else {
+            progressPath.moveTo(center.dx + rInner * math.cos(aStart), center.dy + rInner * math.sin(aStart));
+            progressPath.lineTo(center.dx + rOuter * math.cos(aStart), center.dy + rOuter * math.sin(aStart));
+            progressPath.arcToPoint(
+              Offset(center.dx + rOuter * math.cos(aCurrent), center.dy + rOuter * math.sin(aCurrent)),
+              radius: Radius.circular(rOuter),
+            );
+            progressPath.lineTo(center.dx + rInner * math.cos(aCurrent), center.dy + rInner * math.sin(aCurrent));
+            progressPath.arcToPoint(
+              Offset(center.dx + rInner * math.cos(aStart), center.dy + rInner * math.sin(aStart)),
+              radius: Radius.circular(rInner),
+              clockwise: false,
+            );
+            progressPath.close();
+          }
+
+          canvas.drawPath(
+            progressPath,
+            Paint()
+              ..color = Colors.redAccent.withOpacity(0.50)
+              ..style = PaintingStyle.fill,
+          );
+
+          // کادر قرمز دور کل پارتیشن فعلی
+          canvas.drawPath(
+            path,
+            Paint()
+              ..color = Colors.redAccent
+              ..strokeWidth = 1.6
+              ..style = PaintingStyle.stroke,
+          );
+        }
+
+        // هاشور کم‌رنگ برای زمان‌های گذشته
         if (key < currentCellIndex) {
           canvas.save();
           canvas.clipPath(path);
-          // خطوط مورب هاشور
           Rect bounds = path.getBounds();
-          for (double x = bounds.left - bounds.height; x < bounds.right + bounds.height; x += 6) {
+          for (double x = bounds.left - bounds.height; x < bounds.right + bounds.height; x += 5) {
             canvas.drawLine(Offset(x, bounds.top), Offset(x + bounds.height, bounds.bottom), hatchPaint);
           }
           canvas.restore();
         }
 
-        // های‌لایت زرد برای انتخاب گروهی
+        // های‌لایت زرد برای حالت انتخاب چندتایی
         if (selectedKeys.contains(key)) {
           canvas.drawPath(
             path,
             Paint()
-              ..color = Colors.amber.withOpacity(0.6)
+              ..color = Colors.amber.withOpacity(0.65)
               ..style = PaintingStyle.fill,
           );
           canvas.drawPath(
@@ -632,7 +678,7 @@ class MiniDodecagonPainter extends CustomPainter {
       canvas.drawPath(poly, linePaint);
     }
 
-    // 3. خطوط شعاعی تقسیم‌بندی ساعت‌ها
+    // 3. خطوط شعاعی
     for (int i = 0; i < 12; i++) {
       double a = -math.pi / 2 + i * (2 * math.pi / 12);
       double x = center.dx + maxR * math.cos(a);
@@ -640,12 +686,11 @@ class MiniDodecagonPainter extends CustomPainter {
       canvas.drawLine(center, Offset(x, y), linePaint);
     }
 
-    // 4. رسم اعداد دقیقاً بر روی رأس‌های دوازده‌ضلعی با رنگ‌های متفاوت
+    // 4. رسم اعداد روی رأس‌های دوازده‌ضلعی
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
-    final double vertexTextRadius = maxR + 11.0; // درست بیرون رأس‌ها
+    final double vertexTextRadius = maxR + 10.0;
 
     for (int i = 0; i < 12; i++) {
-      // زاویه دقیق هر رأس ساعت
       double aVertex = -math.pi / 2 + i * (2 * math.pi / 12);
       double x = center.dx + vertexTextRadius * math.cos(aVertex);
       double y = center.dy + vertexTextRadius * math.sin(aVertex);
@@ -654,7 +699,7 @@ class MiniDodecagonPainter extends CustomPainter {
         text: romanNumerals[i],
         style: TextStyle(
           color: romanColors[i],
-          fontSize: 9.0,
+          fontSize: 8.8,
           fontWeight: FontWeight.w900,
           shadows: const [
             Shadow(color: Colors.white, blurRadius: 2),
@@ -668,33 +713,6 @@ class MiniDodecagonPainter extends CustomPainter {
         canvas,
         Offset(x - textPainter.width / 2, y - textPainter.height / 2),
       );
-    }
-
-    // 5. عقربه خطی زنده و متحرک (به‌جای رنگ‌آمیزی کل ۱۵ دقیقه)
-    bool isCurrentAm = currentTime.hour < 12;
-    bool isClockAm = (baseKey == 0);
-
-    if (isCurrentAm == isClockAm) {
-      // محاسبه زاویه پیوسته بر حسب ساعت، دقیقه و ثانیه
-      int h12 = currentTime.hour % 12;
-      double totalFraction = (h12 * 3600 + currentTime.minute * 60 + currentTime.second) / (12 * 3600);
-      double handAngle = -math.pi / 2 + totalFraction * 2 * math.pi;
-
-      final handPaint = Paint()
-        ..color = Colors.redAccent
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round;
-
-      double endX = center.dx + maxR * math.cos(handAngle);
-      double endY = center.dy + maxR * math.sin(handAngle);
-
-      // خط عقربه ساعت
-      canvas.drawLine(center, Offset(endX, endY), handPaint);
-
-      // نشانگر قرمز در نوک عقربه
-      canvas.drawCircle(Offset(endX, endY), 3.0, Paint()..color = Colors.red);
-      // نقطه قرمز در مرکز
-      canvas.drawCircle(center, 3.5, Paint()..color = Colors.red);
     }
   }
 
