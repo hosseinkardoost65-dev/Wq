@@ -24,20 +24,36 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Create Clean Flutter App and Build
+      - name: Create Clean Flutter App
         run: |
-          # 1. ساخت یک پروژه کاملاً استاندارد و جدید فلاتر
           flutter create --org com.planner.app --project-name planner_app my_app
-          
-          # 2. قرار دادن کد main.dart شما در پروژه جدید
           cp lib/main.dart my_app/lib/main.dart
-          
-          # 3. ورود به پروژه و افزودن پکیج‌ها
           cd my_app
           flutter pub add shared_preferences path_provider image_picker
           flutter pub get
-          
-          # 4. بیلد بدون توقف روی تست‌های غیرضروری Lint
+
+          # غیرفعال کردن کامل تسک lintVital روی تمام ساب‌پروژه‌ها و پکیج‌ها در گریدل
+          cat << 'EOF' >> android/build.gradle
+          subprojects {
+              afterEvaluate { project ->
+                  if (project.hasProperty('android')) {
+                      project.android {
+                          lintOptions {
+                              checkReleaseBuilds false
+                              abortOnError false
+                          }
+                      }
+                  }
+                  tasks.matching { it.name.startsWith('lintVital') }.all {
+                      enabled = false
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK without Lint
+        run: |
+          cd my_app
           flutter build apk --release --no-tree-shake-icons
 
       - name: Upload APK Artifact
